@@ -6,7 +6,7 @@
     <Nullable>enable</Nullable>
     <AssemblyName>Jellyfin.Plugin.SubtitlePreserver</AssemblyName>
     <RootNamespace>Jellyfin.Plugin.SubtitlePreserver</RootNamespace>
-    <Version>1.2.0.0</Version>
+    <Version>1.0.0.0</Version>
     <GenerateDocumentationFile>false</GenerateDocumentationFile>
   </PropertyGroup>
 

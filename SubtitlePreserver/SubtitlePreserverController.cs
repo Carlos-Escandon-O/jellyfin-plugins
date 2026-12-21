@@ -1,13 +1,13 @@
 using System;
-using System.Collections;
+using System.Collections.Generic;
 using System.Linq;
-using System.Net;
 using System.Net.Mime;
-using Jellyfin.Database.Implementations.Entities;
-using Microsoft.AspNetCore.Http;
+using System.Security.Cryptography;
+using System.Text;
+using MediaBrowser.Controller.Entities;
 using MediaBrowser.Controller.Library;
 using MediaBrowser.Model.Entities;
-using Jellyfin.Plugin.SubtitlePreserver;
+using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
 
@@ -23,12 +23,15 @@ public class SubtitlePreserverController : ControllerBase
 {
     private readonly ILogger<SubtitlePreserverController> _logger;
     private readonly ILibraryManager _libraryManager;
+    private readonly IMediaSourceManager _mediaSourceManager;
 
     public SubtitlePreserverController(
         ILibraryManager libraryManager,
+        IMediaSourceManager mediaSourceManager,
         ILogger<SubtitlePreserverController> logger)
     {
         _libraryManager = libraryManager;
+        _mediaSourceManager = mediaSourceManager;
         _logger = logger;
     }
 
@@ -54,8 +57,7 @@ public class SubtitlePreserverController : ControllerBase
             return NotFound();
         }
 
-        var response = BuildInfo(item);
-        return Ok(response);
+        return Ok(BuildInfo(item));
     }
 
     /// <summary>POST /SubtitlePreserver/preserve</summary>
@@ -75,55 +77,80 @@ public class SubtitlePreserverController : ControllerBase
         }
 
         var tracks = GetSubtitleTracks(item);
-        if (tracks is null || tracks.Count == 0)
+        if (tracks.Count == 0)
         {
-            _logger.LogWarning("[SubtitlePreserver] No hay pistas de subtítulos para {MediaId}", request.MediaId);
+            _logger.LogWarning("[SubtitlePreserver] No hay pistas de subtítulos para {MediaId} ({MediaName})", request.MediaId, item.Name);
             return Ok(new PreserveResponse { Success = false, TrackSelected = null });
         }
 
-        Guid? selectedTrackId = null;
-
-        if (request.ForceNative)
+        var hasNative = tracks.Any(t => !t.IsExternal);
+        if (!hasNative)
         {
-            var native = tracks.FirstOrDefault(t => !t.IsExternal);
-            if (native is not null)
-            {
-                selectedTrackId = native.Id;
-            }
-            else
-            {
-                var defaultTrack = tracks.FirstOrDefault(t => t.DefaultTrack);
-                if (defaultTrack is not null)
-                {
-                    selectedTrackId = defaultTrack.Id;
-                }
-            }
-        }
-        else
-        {
-            if (!string.IsNullOrWhiteSpace(request.SelectedLanguage))
-            {
-                var track = tracks.FirstOrDefault(t => t.Language == request.SelectedLanguage);
-                if (track is not null)
-                {
-                    selectedTrackId = track.Id;
-                }
-            }
+            _logger.LogWarning("[SubtitlePreserver] El item {MediaId} ({MediaName}) no tiene subtítulos nativos; solo externos", request.MediaId, item.Name);
         }
 
-        if (selectedTrackId is null)
+        SubtitleInfo? chosen = null;
+
+        if (!string.IsNullOrWhiteSpace(request.SelectedLanguage))
+        {
+            // 1) Pista nativa en el idioma pedido (el caso ideal en iPhone).
+            chosen = tracks.FirstOrDefault(t => !t.IsExternal && string.Equals(t.Language, request.SelectedLanguage, StringComparison.OrdinalIgnoreCase));
+
+            // 2) Si no hay nativa en ese idioma y no se fuerza nativa, pista incrustada por defecto o cualquier nativa.
+            if (chosen is null && request.ForceNative)
+            {
+                chosen = tracks.FirstOrDefault(t => !t.IsExternal && t.DefaultTrack)
+                         ?? tracks.FirstOrDefault(t => !t.IsExternal);
+            }
+
+            // 3) Fallback: cualquier pista en el idioma pedido, prefiriendo DefaultTrack.
+            chosen ??= tracks
+                .Where(t => string.Equals(t.Language, request.SelectedLanguage, StringComparison.OrdinalIgnoreCase))
+                .OrderByDescending(t => !t.IsExternal)
+                .ThenByDescending(t => t.DefaultTrack)
+                .FirstOrDefault();
+        }
+
+        if (chosen is null && request.ForceNative)
+        {
+            chosen = tracks.FirstOrDefault(t => !t.IsExternal && t.DefaultTrack)
+                     ?? tracks.FirstOrDefault(t => !t.IsExternal);
+        }
+
+        // Si no hay track nativo (o no se forzó), preferir DefaultTrack como pide la especificación.
+        chosen ??= tracks.FirstOrDefault(t => t.DefaultTrack)
+                   ?? tracks.OrderByDescending(t => !t.IsExternal).FirstOrDefault();
+
+        if (chosen is null)
         {
             return Ok(new PreserveResponse { Success = false, TrackSelected = null });
         }
 
-        Plugin.Instance?.SetSelectedTrack(request.MediaId, selectedTrackId.Value);
-        return Ok(new PreserveResponse { Success = true, TrackSelected = selectedTrackId });
+        if (chosen.IsExternal && hasNative)
+        {
+            _logger.LogWarning(
+                "[SubtitlePreserver] La pista elegida para {MediaName} es externa; hay nativas disponibles pero ninguna coincide con el idioma {Lang}",
+                item.Name,
+                request.SelectedLanguage);
+        }
+
+        Plugin.Instance?.SetSelectedTrack(request.MediaId, chosen.Id);
+
+        _logger.LogInformation(
+            "[SubtitlePreserver] {MediaName}: pista seleccionada {TrackId} (lang={Lang}, external={External}, default={Default})",
+            item.Name,
+            chosen.Id,
+            chosen.Language,
+            chosen.IsExternal,
+            chosen.DefaultTrack);
+
+        return Ok(new PreserveResponse { Success = true, TrackSelected = chosen.Id });
     }
 
-    private static SubtitlePreserverInfoResponse BuildInfo(object item)
+    private SubtitlePreserverInfoResponse BuildInfo(BaseItem item)
     {
         var tracks = GetSubtitleTracks(item);
-        if (tracks is null || tracks.Count == 0)
+        if (tracks.Count == 0)
         {
             return new SubtitlePreserverInfoResponse
             {
@@ -134,69 +161,69 @@ public class SubtitlePreserverController : ControllerBase
         }
 
         var native = tracks.FirstOrDefault(t => !t.IsExternal);
-        if (native is not null)
+        if (native is null)
         {
-            return new SubtitlePreserverInfoResponse
-            {
-                HasNativeSubtitles = true,
-                CurrentSubtitleTrackId = native.Id,
-                NativeSubtitle = native
-            };
+            _logger.LogWarning("[SubtitlePreserver] El item {MediaId} ({MediaName}) no tiene subtítulos nativos", item.Id, item.Name);
         }
 
-        var defaultTrack = tracks.FirstOrDefault(t => t.DefaultTrack);
-        if (defaultTrack is not null)
+        Guid? currentTrackId = null;
+        if (Plugin.Instance is not null && Plugin.Instance.TryGetSelectedTrack(item.Id, out var stored))
         {
-            return new SubtitlePreserverInfoResponse
-            {
-                HasNativeSubtitles = false,
-                CurrentSubtitleTrackId = defaultTrack.Id,
-                NativeSubtitle = defaultTrack
-            };
+            currentTrackId = tracks.Any(t => t.Id == stored) ? stored : null;
         }
+
+        var preferred = native ?? tracks.FirstOrDefault(t => t.DefaultTrack) ?? tracks.FirstOrDefault();
+        currentTrackId ??= preferred?.Id;
 
         return new SubtitlePreserverInfoResponse
         {
-            HasNativeSubtitles = false,
-            CurrentSubtitleTrackId = null,
-            NativeSubtitle = null
+            HasNativeSubtitles = native is not null,
+            CurrentSubtitleTrackId = currentTrackId,
+            NativeSubtitle = native ?? tracks.FirstOrDefault(t => t.DefaultTrack) ?? preferred
         };
     }
 
     /// <summary>
-    /// Obtiene las pistas de subtítulos del item, mapeando los objetos
-    /// SubtitleInfo del modelo de Jellyfin a nuestro SubtitleInfo.
+    /// Obtiene las pistas de subtítulos reales del item a partir de sus MediaStreams.
+    /// En Jellyfin 10.11 las pistas viven en MediaStream (Type == Subtitle), no en una
+    /// propiedad SubtitleTracks del BaseItem.
     /// </summary>
-    private static System.Collections.Generic.List<SubtitleInfo>? GetSubtitleTracks(object item)
+    private List<SubtitleInfo> GetSubtitleTracks(BaseItem item)
     {
-        var prop = item?.GetType().GetProperty("SubtitleTracks");
-        if (prop is null || prop.GetValue(item) is not IEnumerable enumerable)
+        List<SubtitleInfo> result = new();
+
+        try
         {
-            return null;
-        }
-
-        var list = new System.Collections.Generic.List<SubtitleInfo>();
-        foreach (var obj in enumerable)
-        {
-            if (obj is null) continue;
-            var idProp = obj.GetType().GetProperty("Id");
-            var langProp = obj.GetType().GetProperty("Language");
-            var isExternalProp = obj.GetType().GetProperty("IsExternal");
-            var defaultTrackProp = obj.GetType().GetProperty("DefaultTrack");
-
-            Guid id = idProp?.GetValue(obj) as Guid? ?? Guid.NewGuid();
-            string? language = langProp?.GetValue(obj) as string;
-            bool isExternal = isExternalProp?.GetValue(obj) as bool? ?? false;
-            bool defaultTrack = defaultTrackProp?.GetValue(obj) as bool? ?? false;
-
-            list.Add(new SubtitleInfo
+            IEnumerable<MediaStream> streams = _mediaSourceManager.GetMediaStreams(item.Id);
+            if (streams is null)
             {
-                Id = id,
-                Language = language,
-                IsExternal = isExternal,
-                DefaultTrack = defaultTrack
-            });
+                return result;
+            }
+
+            foreach (var stream in streams.Where(s => s.Type == MediaStreamType.Subtitle))
+            {
+                result.Add(new SubtitleInfo
+                {
+                    Id = DeterministicTrackId(item.Id, stream.Index),
+                    Language = stream.Language,
+                    IsExternal = stream.IsExternal,
+                    DefaultTrack = stream.IsDefault,
+                    StreamIndex = stream.Index
+                });
+            }
         }
-        return list;
+        catch (Exception ex)
+        {
+            _logger.LogError(ex, "[SubtitlePreserver] Error leyendo pistas de subtítulos de {MediaId}", item.Id);
+        }
+
+        return result;
+    }
+
+    /// <summary>Guid determinista por item + índice de stream, estable entre reinicios.</summary>
+    private static Guid DeterministicTrackId(Guid mediaId, int streamIndex)
+    {
+        var bytes = MD5.HashData(Encoding.UTF8.GetBytes($"{mediaId:N}:{streamIndex}"));
+        return new Guid(bytes);
     }
 }

@@ -46,4 +46,8 @@ public class Plugin : BasePlugin<PluginConfiguration>
     {
         SelectedTracks[mediaId] = trackId;
     }
+
+    /// <summary>Intenta obtener la pista seleccionada previamente para un mediaId.</summary>
+    public bool TryGetSelectedTrack(Guid mediaId, out Guid trackId)
+        => SelectedTracks.TryGetValue(mediaId, out trackId);
 }
