@@ -1,0 +1,15 @@
+{
+  "category": "Programming",
+  "changelog": "- v1.0.0.0: primer release: endpoints /SubtitlePreserver/info y /SubtitlePreserver/preserve para preservar la pista de subtítulos nativa en iPhone.",
+  "description": "Preservador de subtítulos nativos para iPhone: expone /SubtitlePreserver/info y /SubtitlePreserver/preserve para detectar y forzar la pista nativa de subtítulos.",
+  "guid": "a1b2c3d4-e5f6-4a57-b8c9-d0e1f2a3b4c5",
+  "name": "SubtitlePreserver",
+  "overview": "Mantiene la pista de subtítulos nativa seleccionada en la app iPhone.",
+  "owner": "carlos",
+  "targetAbi": "10.11.0.0",
+  "timestamp": "2026-12-21T15:00:00.0000000Z",
+  "version": "1.0.0.0",
+  "status": "Active",
+  "autoUpdate": false,
+  "assemblies": []
+}
