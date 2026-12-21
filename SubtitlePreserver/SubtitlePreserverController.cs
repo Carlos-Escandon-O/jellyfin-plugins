@@ -3,7 +3,10 @@ using System.Collections;
 using System.Linq;
 using System.Net;
 using System.Net.Mime;
+using Jellyfin.Database.Implementations.Entities;
+using Microsoft.AspNetCore.Http;
 using MediaBrowser.Controller.Library;
+using MediaBrowser.Model.Entities;
 using Jellyfin.Plugin.SubtitlePreserver;
 using Microsoft.AspNetCore.Mvc;
 using Microsoft.Extensions.Logging;
@@ -117,7 +120,7 @@ public class SubtitlePreserverController : ControllerBase
         return Ok(new PreserveResponse { Success = true, TrackSelected = selectedTrackId });
     }
 
-    private static SubtitlePreserverInfoResponse BuildInfo(Item item)
+    private static SubtitlePreserverInfoResponse BuildInfo(object item)
     {
         var tracks = GetSubtitleTracks(item);
         if (tracks is null || tracks.Count == 0)
@@ -164,7 +167,7 @@ public class SubtitlePreserverController : ControllerBase
     /// Obtiene las pistas de subtítulos del item, mapeando los objetos
     /// SubtitleInfo del modelo de Jellyfin a nuestro SubtitleInfo.
     /// </summary>
-    private static System.Collections.Generic.List<SubtitleInfo>? GetSubtitleTracks(Item item)
+    private static System.Collections.Generic.List<SubtitleInfo>? GetSubtitleTracks(object item)
     {
         var prop = item?.GetType().GetProperty("SubtitleTracks");
         if (prop is null || prop.GetValue(item) is not IEnumerable enumerable)
