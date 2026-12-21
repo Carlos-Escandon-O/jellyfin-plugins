@@ -76,25 +76,6 @@ Cuenta desechable para visitas: el invitado entra con su propio perfil (aparece 
 
 **Ideas para el futuro:** `GuestPassword` (reaplicar una contraseña tras cada recreación, por si prefieres una puerta con llave) — pídela y la añado.
 
-##  SubtitlePreserver — Preservador de subtítulos nativos
-
-Mantiene la pista de subtítulos incrustada (nativa) seleccionada al reproducir en la app de iPhone, exponiendo dos endpoints:
-
-- `GET /SubtitlePreserver/info?mediaId=<guid>` → estado del item y pista actual (`hasNativeSubtitles`, `currentSubtitleTrackId`, `nativeSubtitle`). Si se llama sin `mediaId`, devuelve `hasNativeSubtitles: false`.
-- `POST /SubtitlePreserver/preserve` con `{mediaId, selectedLanguage, forceNative}` → `{success, trackSelected}`.
-
-**Cómo elige la pista:**
-1. Pista **nativa** (`IsExternal = false`) en `selectedLanguage` (prefiriendo `DefaultTrack`)
-2. Si `forceNative` y no hay nativa en ese idioma: nativa por defecto o primera nativa
-3. Si no hay nativas: `DefaultTrack = true` (o cualquier pista en el idioma pedido)
-4. Las pistas se leen de `IMediaSourceManager.GetMediaStreams(item.Id)` filtrando `MediaStreamType.Subtitle`; `id` es un GUID determinista por item + índice de stream (`StreamIndex`)
-
-**Notas:**
-- Si un item no tiene subtítulos nativos (p. ej. *Avengers: Doomsday (2026)*, que solo trae un SRT externo), lo registra en el log como warning y devuelve la mejor pista externa sin romper la reproducción.
-- La pista elegida se recuerda en memoria por `mediaId` (`Plugin.SelectedTracks`).
-
-**Instalación:** carpeta `SubtitlePreserver_1.0.0.0` con el DLL + `meta.json`, reiniciar Jellyfin y verificar en Panel → Plugins que aparezca **Active**.
-
 ## 🔨 Instalación manual
 
 ```bash
@@ -114,7 +95,6 @@ sudo systemctl restart jellyfin
 ```
 HistoryWatchdog/   → plugin del perro guardián
 GuestMode/         → plugin del modo huésped
-SubtitlePreserver/ → plugin preservador de subtítulos nativos (iPhone)
 ```
 
 ## Notas
